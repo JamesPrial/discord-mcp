@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "discord-mcp": {
+      "command": "/Users/jamesprial/code/discord-mcp/node_modules/.bin/tsx",
+      "args": ["/Users/jamesprial/code/discord-mcp/src/index.ts"],
+      "env": {
+        "DISCORD_TOKEN": "...",
+        "GUILD_ID": "...",
+        "WHISPER_MODEL_PATH": "/tmp/placeholder",
+        "LOG_LEVEL": "info"
+      }
+    }
+  }
+}
