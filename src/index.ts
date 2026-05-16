@@ -5,6 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 
 import { loadConfig } from "./config.js";
 import { connectClient, disconnectClient } from "./discord/client.js";
+import { startHttpTransport } from "./mcp/transport.js";
 import { registerHelloTool } from "./mcp/tools/hello.js";
 import { registerHelperTools } from "./mcp/tools/helpers.js";
 import { registerVoiceConnectionTools } from "./mcp/tools/voice-connection.js";
@@ -31,6 +32,7 @@ const bootstrap = async (): Promise<void> => {
     fail(`startup failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 
+  const cfg = loadConfig();
   const log = getLogger();
 
   try {
@@ -45,6 +47,8 @@ const bootstrap = async (): Promise<void> => {
   registerVoiceConnectionTools(server);
   registerVoicePlaybackTools(server);
   registerVoiceRecordingTools(server);
+
+  let httpServer: import("node:http").Server | undefined;
 
   let shuttingDown = false;
   const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
@@ -66,6 +70,18 @@ const bootstrap = async (): Promise<void> => {
     } catch (err) {
       log.warn({ err: err instanceof Error ? err.message : String(err) }, "server close error");
     }
+    if (httpServer) {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          httpServer!.close((err) => (err ? reject(err) : resolve()));
+        });
+      } catch (err) {
+        log.warn(
+          { err: err instanceof Error ? err.message : String(err) },
+          "http server close error",
+        );
+      }
+    }
     try {
       await disconnectClient();
     } catch (err) {
@@ -77,9 +93,25 @@ const bootstrap = async (): Promise<void> => {
   process.on("SIGINT", (s) => void shutdown(s));
   process.on("SIGTERM", (s) => void shutdown(s));
 
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-  log.info({ version }, "ready on stdio");
+  if (cfg.TRANSPORT === "http") {
+    const authRequired = Boolean(cfg.AUTH_TOKEN);
+    if (!authRequired) {
+      log.warn(
+        { transport: "http", host: cfg.HOST, port: cfg.PORT },
+        "AUTH_TOKEN not set — http transport accepting unauthenticated requests",
+      );
+    }
+    const handle = await startHttpTransport(cfg, server);
+    httpServer = handle.server;
+    log.info(
+      { transport: "http", host: cfg.HOST, port: cfg.PORT, authRequired },
+      "ready on http",
+    );
+  } else {
+    const transport = new StdioServerTransport();
+    await server.connect(transport);
+    log.info({ transport: "stdio", version }, "ready on stdio");
+  }
 };
 
 await bootstrap();
