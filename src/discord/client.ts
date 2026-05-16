@@ -1,8 +1,9 @@
-import { Client, Events, GatewayIntentBits, type Guild } from "discord.js";
+import { Client, Events, GatewayIntentBits, type Guild, type Message } from "discord.js";
 
 import { loadConfig } from "../config.js";
 import { errors } from "../util/errors.js";
 import { getLogger } from "../util/logger.js";
+import { getMessageQueue, _resetMessageQueueForTests } from "./message-queue.js";
 
 const READY_TIMEOUT_MS = 30_000;
 
@@ -18,6 +19,9 @@ export const connectClient = async (): Promise<Client> => {
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildVoiceStates,
       GatewayIntentBits.GuildMembers,
+      GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.MessageContent,
+      GatewayIntentBits.GuildMessageReactions,
     ],
   });
 
@@ -26,6 +30,22 @@ export const connectClient = async (): Promise<Client> => {
   });
   client.on(Events.Warn, (msg) => {
     log.warn({ msg }, "discord client warning");
+  });
+
+  const queue = getMessageQueue();
+  client.on(Events.MessageCreate, (msg: Message) => {
+    // Skip our own messages to avoid feedback loops.
+    if (client.user && msg.author.id === client.user.id) return;
+    queue.push({
+      id: msg.id,
+      channelId: msg.channelId,
+      guildId: msg.guildId,
+      authorId: msg.author.id,
+      authorUsername: msg.author.username,
+      authorBot: msg.author.bot,
+      content: msg.content,
+      timestamp: new Date(msg.createdTimestamp).toISOString(),
+    });
   });
 
   const ready = new Promise<void>((resolve, reject) => {
@@ -74,8 +94,10 @@ export const disconnectClient = async (): Promise<void> => {
   if (!cached) return;
   await cached.destroy();
   cached = undefined;
+  getMessageQueue().clear();
 };
 
 export const _resetClientForTests = (): void => {
   cached = undefined;
+  _resetMessageQueueForTests();
 };
