@@ -1,8 +1,9 @@
-import { Client, Events, GatewayIntentBits, type Guild } from "discord.js";
+import { Client, Events, GatewayIntentBits, type Guild, type Message } from "discord.js";
 
 import { loadConfig } from "../config.js";
 import { errors } from "../util/errors.js";
 import { getLogger } from "../util/logger.js";
+import { getMessageQueue, toQueuedMessage, _resetMessageQueueForTests } from "./message-queue.js";
 
 const READY_TIMEOUT_MS = 30_000;
 
@@ -18,6 +19,9 @@ export const connectClient = async (): Promise<Client> => {
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildVoiceStates,
       GatewayIntentBits.GuildMembers,
+      GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.MessageContent,
+      GatewayIntentBits.GuildMessageReactions,
     ],
   });
 
@@ -26,6 +30,13 @@ export const connectClient = async (): Promise<Client> => {
   });
   client.on(Events.Warn, (msg) => {
     log.warn({ msg }, "discord client warning");
+  });
+
+  const queue = getMessageQueue();
+  client.on(Events.MessageCreate, (msg: Message) => {
+    // Skip our own messages to avoid feedback loops.
+    if (client.user && msg.author.id === client.user.id) return;
+    queue.push(toQueuedMessage(msg));
   });
 
   const ready = new Promise<void>((resolve, reject) => {
@@ -74,8 +85,19 @@ export const disconnectClient = async (): Promise<void> => {
   if (!cached) return;
   await cached.destroy();
   cached = undefined;
+  getMessageQueue().clear();
 };
 
 export const _resetClientForTests = (): void => {
   cached = undefined;
+  _resetMessageQueueForTests();
+};
+
+/**
+ * Test-only: inject a fake Client so tool handlers that depend on
+ * `getClient()` can be unit-tested without a real Discord gateway connection.
+ * Pass `undefined` to revert to "not initialized".
+ */
+export const _setClientForTests = (fake: Client | undefined): void => {
+  cached = fake;
 };

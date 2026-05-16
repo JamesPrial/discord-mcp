@@ -12,6 +12,10 @@ const schema = z.object({
   LOG_LEVEL: z
     .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
     .default("info"),
+  TRANSPORT: z.enum(["stdio", "http"]).default("stdio"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(8080),
+  HOST: z.string().default("0.0.0.0"),
+  AUTH_TOKEN: z.string().optional(),
 });
 
 export type Config = z.infer<typeof schema>;

@@ -56,4 +56,42 @@ describe("loadConfig", () => {
     const b = loadConfig({ ...minimal, DISCORD_TOKEN: "different" });
     expect(b).toBe(a);
   });
+
+  it("defaults transport fields when unset", () => {
+    const cfg = loadConfig(minimal);
+    expect(cfg.TRANSPORT).toBe("stdio");
+    expect(cfg.PORT).toBe(8080);
+    expect(cfg.HOST).toBe("0.0.0.0");
+    expect(cfg.AUTH_TOKEN).toBeUndefined();
+  });
+
+  it("accepts TRANSPORT=http with overridden PORT and HOST", () => {
+    const cfg = loadConfig({
+      ...minimal,
+      TRANSPORT: "http",
+      PORT: "31234",
+      HOST: "127.0.0.1",
+      AUTH_TOKEN: "secret",
+    });
+    expect(cfg.TRANSPORT).toBe("http");
+    expect(cfg.PORT).toBe(31234);
+    expect(cfg.HOST).toBe("127.0.0.1");
+    expect(cfg.AUTH_TOKEN).toBe("secret");
+  });
+
+  it("rejects invalid TRANSPORT", () => {
+    expect(() => loadConfig({ ...minimal, TRANSPORT: "websocket" })).toThrow(/TRANSPORT/);
+  });
+
+  it("rejects PORT out of range (too high)", () => {
+    expect(() => loadConfig({ ...minimal, PORT: "70000" })).toThrow(/PORT/);
+  });
+
+  it("rejects PORT below 1", () => {
+    expect(() => loadConfig({ ...minimal, PORT: "0" })).toThrow(/PORT/);
+  });
+
+  it("rejects non-numeric PORT", () => {
+    expect(() => loadConfig({ ...minimal, PORT: "not-a-number" })).toThrow(/PORT/);
+  });
 });
