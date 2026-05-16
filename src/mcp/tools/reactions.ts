@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { type Message, type Snowflake } from "discord.js";
+import { Routes, type Message, type Snowflake } from "discord.js";
 import { z } from "zod";
 
 import { getClient } from "../../discord/client.js";
@@ -8,23 +8,18 @@ import { tryTool } from "../try-tool.js";
 import { fetchTextChannel, wrapDiscordError } from "./_discord-helpers.js";
 
 /**
- * Discord stores reactions keyed by `emoji.id ?? emoji.name`. For unicode
- * emoji the input ("👍") is the key directly; for custom emoji the agent
- * supplies "name:id" — we must look up by id, not name.
+ * Normalize the agent-supplied emoji into the form Discord's REST API expects
+ * in the `{emoji}` path segment for reaction routes:
+ *   - unicode emoji ("👍")            -> "👍"           (the codepoint itself)
+ *   - custom emoji  ("name:id")       -> "name:id"
+ *   - "<:name:id>" / "<a:name:id>"    -> "name:id"
+ *
+ * The returned value is NOT URL-encoded — call `encodeURIComponent` on it
+ * before substituting into the route. (Routes helpers in discord-api-types
+ * explicitly document that the caller must URL-encode the emoji segment.)
  */
-const reactionCacheKey = (emoji: string): string => {
-  // Custom-emoji form is "name:id"; some agents may include angle brackets
-  // ("<:name:id>" or "<a:name:id>" for animated). Strip angle brackets and
-  // animated prefix, then split.
-  const stripped = emoji.replace(/^<a?:/, "").replace(/>$/, "");
-  const colonIdx = stripped.indexOf(":");
-  if (colonIdx === -1) {
-    // Plain unicode emoji.
-    return stripped;
-  }
-  // "name:id" — return the id portion.
-  return stripped.slice(colonIdx + 1);
-};
+const normalizeEmojiForRest = (emoji: string): string =>
+  emoji.replace(/^<a?:/, "").replace(/>$/, "");
 
 export const registerReactionTools = (server: McpServer): void => {
   server.registerTool(
@@ -80,10 +75,14 @@ export const registerReactionTools = (server: McpServer): void => {
     async (args) =>
       tryTool("discord_remove_reaction", args, async () => {
         const client = getClient();
-        const botId = client.user?.id;
-        if (!botId) {
+        if (!client.user?.id) {
           throw new ToolError("internal", "Discord client has no user id yet.");
         }
+        // Verify the channel exists / is text-based for a clean error before
+        // we touch REST. We don't actually need the message body to remove
+        // the bot's own reaction (the REST endpoint addresses it by emoji),
+        // but we still fetch the message so a deleted/unknown message
+        // surfaces as `message_not_found` rather than `reaction_not_found`.
         const channel = await fetchTextChannel(args.channel);
         let message: Message;
         try {
@@ -91,17 +90,22 @@ export const registerReactionTools = (server: McpServer): void => {
         } catch (err) {
           throw wrapDiscordError(err, `fetch message ${args.message_id}`);
         }
-        const key = reactionCacheKey(args.emoji);
-        const reaction = message.reactions.cache.get(key);
-        if (!reaction) {
-          throw new ToolError(
-            "reaction_not_found",
-            `No reaction ${args.emoji} on message ${args.message_id}.`,
-            { messageId: args.message_id, emoji: args.emoji },
-          );
-        }
+        // Bypass `message.reactions.cache` entirely — it's lazily populated
+        // from live MESSAGE_REACTION_ADD gateway events, so freshly-fetched
+        // messages have an empty cache even when reactions exist on
+        // Discord's servers. Hit the REST endpoint directly:
+        //   DELETE /channels/{c}/messages/{m}/reactions/{emoji}/@me
+        // Discord responds with 10014 (Unknown Emoji) if the bot never
+        // reacted; `wrapDiscordError` maps that to `reaction_not_found`.
+        const encodedEmoji = encodeURIComponent(normalizeEmojiForRest(args.emoji));
         try {
-          await reaction.users.remove(botId as Snowflake);
+          await client.rest.delete(
+            Routes.channelMessageOwnReaction(
+              channel.id as Snowflake,
+              message.id as Snowflake,
+              encodedEmoji,
+            ),
+          );
         } catch (err) {
           throw wrapDiscordError(err, `remove reaction from ${args.message_id}`);
         }

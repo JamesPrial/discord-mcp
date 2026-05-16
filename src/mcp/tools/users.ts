@@ -26,6 +26,8 @@ export const registerUserTools = (server: McpServer): void => {
         } catch (err) {
           throw wrapDiscordError(err, `fetch user ${args.user_id}`);
         }
+        // `global_name` may be null for older accounts that haven't migrated
+        // to Pomelo (Discord's username/display-name split).
         return {
           content: [
             {

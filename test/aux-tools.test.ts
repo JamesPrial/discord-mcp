@@ -8,7 +8,7 @@ process.env.WHISPER_MODEL_PATH ??= "/tmp/whisper.bin";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { ChannelType, DiscordAPIError, type Client } from "discord.js";
+import { ChannelType, DiscordAPIError, Routes, type Client } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -128,9 +128,14 @@ type ClientStubs = {
   users?: Record<string, unknown> | ((id: string) => unknown);
   guilds?: Record<string, unknown> | ((id: string) => unknown);
   botUserId?: string;
+  restDelete?: (route: string) => unknown;
 };
 
-const makeFakeClient = (stubs: ClientStubs = {}): Client => {
+type FakeClient = {
+  rest: { delete: ReturnType<typeof vi.fn> };
+} & Client;
+
+const makeFakeClient = (stubs: ClientStubs = {}): FakeClient => {
   const fake = {
     user: { id: stubs.botUserId ?? "bot-self" },
     channels: {
@@ -156,8 +161,14 @@ const makeFakeClient = (stubs: ClientStubs = {}): Client => {
         return stubs.guilds[id];
       }),
     },
+    rest: {
+      delete: vi.fn(async (route: string) => {
+        if (stubs.restDelete) return stubs.restDelete(route);
+        return undefined;
+      }),
+    },
   };
-  return fake as unknown as Client;
+  return fake as unknown as FakeClient;
 };
 
 // ---------------------------------------------------------------------------
@@ -258,13 +269,19 @@ describe("discord_remove_reaction handler", () => {
     _resetClientForTests();
   });
 
-  it("removes the bot's reaction by user id (unicode emoji)", async () => {
-    const reaction: FakeReaction = { users: { remove: vi.fn(async () => undefined) } };
-    const message = makeFakeMessage({ "👍": reaction });
+  it("removes the bot's own reaction via REST /@me (unicode emoji)", async () => {
+    // Populate the cache to prove we DON'T depend on it — the handler
+    // should hit REST regardless.
+    const cachedReaction: FakeReaction = {
+      users: { remove: vi.fn(async () => undefined) },
+    };
+    const message = makeFakeMessage({ "👍": cachedReaction });
     const channel = makeFakeChannel(message);
-    _setClientForTests(
-      makeFakeClient({ channels: { "chan-1": channel }, botUserId: "bot-self" }),
-    );
+    const client = makeFakeClient({
+      channels: { "chan-1": channel },
+      botUserId: "bot-self",
+    });
+    _setClientForTests(client);
 
     const result = await callTool(server, "discord_remove_reaction", {
       channel: "chan-1",
@@ -272,18 +289,51 @@ describe("discord_remove_reaction handler", () => {
       emoji: "👍",
     });
     expect(result.isError).toBeFalsy();
-    expect(reaction.users.remove).toHaveBeenCalledOnce();
-    expect(reaction.users.remove).toHaveBeenCalledWith("bot-self");
+    expect(client.rest.delete).toHaveBeenCalledOnce();
+    const calledRoute = client.rest.delete.mock.calls[0][0] as string;
+    // The route helper produces the canonical path; assert /@me + encoded
+    // emoji so we know the bot's reaction (not someone else's) is targeted.
+    expect(calledRoute).toBe(
+      Routes.channelMessageOwnReaction("chan-1", "m1", encodeURIComponent("👍")),
+    );
+    expect(calledRoute.endsWith("/@me")).toBe(true);
+    // The cached reaction's users.remove must NOT be called — that was the
+    // old, cache-dependent code path.
+    expect(cachedReaction.users.remove).not.toHaveBeenCalled();
   });
 
-  it("resolves custom-emoji 'name:id' by id when looking up the cached reaction", async () => {
-    const reaction: FakeReaction = { users: { remove: vi.fn(async () => undefined) } };
-    // Cache is keyed by emoji.id for custom emoji.
-    const message = makeFakeMessage({ "123456": reaction });
+  it("removes reaction even when not in cache (cold-cache cold path)", async () => {
+    // Empty cache — simulates a freshly-fetched message whose reactions
+    // haven't yet been observed via gateway events.
+    const message = makeFakeMessage({});
     const channel = makeFakeChannel(message);
-    _setClientForTests(
-      makeFakeClient({ channels: { "chan-1": channel }, botUserId: "bot-self" }),
+    const client = makeFakeClient({
+      channels: { "chan-1": channel },
+      botUserId: "bot-self",
+    });
+    _setClientForTests(client);
+
+    const result = await callTool(server, "discord_remove_reaction", {
+      channel: "chan-1",
+      message_id: "m1",
+      emoji: "👍",
+    });
+    expect(result.isError).toBeFalsy();
+    expect(client.rest.delete).toHaveBeenCalledOnce();
+    const calledRoute = client.rest.delete.mock.calls[0][0] as string;
+    expect(calledRoute).toBe(
+      Routes.channelMessageOwnReaction("chan-1", "m1", encodeURIComponent("👍")),
     );
+  });
+
+  it("encodes custom-emoji 'name:id' for the REST route", async () => {
+    const message = makeFakeMessage({});
+    const channel = makeFakeChannel(message);
+    const client = makeFakeClient({
+      channels: { "chan-1": channel },
+      botUserId: "bot-self",
+    });
+    _setClientForTests(client);
 
     const result = await callTool(server, "discord_remove_reaction", {
       channel: "chan-1",
@@ -291,13 +341,59 @@ describe("discord_remove_reaction handler", () => {
       emoji: "custom_emoji:123456",
     });
     expect(result.isError).toBeFalsy();
-    expect(reaction.users.remove).toHaveBeenCalledWith("bot-self");
+    const calledRoute = client.rest.delete.mock.calls[0][0] as string;
+    expect(calledRoute).toBe(
+      Routes.channelMessageOwnReaction(
+        "chan-1",
+        "m1",
+        encodeURIComponent("custom_emoji:123456"),
+      ),
+    );
   });
 
-  it("returns reaction_not_found when the emoji is not on the message", async () => {
+  it("strips angle brackets / animated prefix from custom emoji input", async () => {
     const message = makeFakeMessage({});
     const channel = makeFakeChannel(message);
-    _setClientForTests(makeFakeClient({ channels: { "chan-1": channel } }));
+    const client = makeFakeClient({
+      channels: { "chan-1": channel },
+      botUserId: "bot-self",
+    });
+    _setClientForTests(client);
+
+    await callTool(server, "discord_remove_reaction", {
+      channel: "chan-1",
+      message_id: "m1",
+      emoji: "<a:fancy:9876>",
+    });
+    const calledRoute = client.rest.delete.mock.calls[0][0] as string;
+    expect(calledRoute).toBe(
+      Routes.channelMessageOwnReaction(
+        "chan-1",
+        "m1",
+        encodeURIComponent("fancy:9876"),
+      ),
+    );
+  });
+
+  it("maps Discord 10014 from REST to reaction_not_found", async () => {
+    const message = makeFakeMessage({});
+    const channel = makeFakeChannel(message);
+    const err = new DiscordAPIError(
+      { code: 10014, message: "Unknown Emoji" } as unknown as never,
+      10014,
+      404,
+      "DELETE",
+      "/channels/chan-1/messages/m1/reactions/%F0%9F%91%8E/@me",
+      {},
+    );
+    const client = makeFakeClient({
+      channels: { "chan-1": channel },
+      botUserId: "bot-self",
+      restDelete: () => {
+        throw err;
+      },
+    });
+    _setClientForTests(client);
 
     const result = await callTool(server, "discord_remove_reaction", {
       channel: "chan-1",
