@@ -23,16 +23,17 @@ const fail = (message: string): never => {
 };
 
 const bootstrap = async (): Promise<void> => {
+  let cfg: ReturnType<typeof loadConfig>;
   try {
-    loadConfig();
+    cfg = loadConfig();
   } catch (err) {
     if (err instanceof ToolError && err.code === "config_invalid") {
       fail(err.message);
     }
     fail(`startup failed: ${err instanceof Error ? err.message : String(err)}`);
+    return; // unreachable: fail() exits, but TS can't always narrow that here
   }
 
-  const cfg = loadConfig();
   const log = getLogger();
 
   try {

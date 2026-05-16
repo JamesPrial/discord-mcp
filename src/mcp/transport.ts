@@ -1,5 +1,5 @@
 import http from "node:http";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -12,14 +12,46 @@ export type HttpTransportHandle = {
 };
 
 /**
- * Check whether the request's Authorization header matches the expected bearer token.
- * Returns true when no token is configured (auth disabled), or when the header matches exactly.
+ * Parse an HTTP Authorization header value and extract the bearer token if present.
+ *
+ * Per RFC 6750:
+ * - The scheme name ("Bearer") is matched case-insensitively.
+ * - One or more whitespace characters between the scheme and the token are tolerated.
+ *
+ * Returns the token string, or `undefined` if the header is missing/non-string/not a
+ * Bearer credential. Node delivers duplicate Authorization headers as `string[]`; in
+ * that case the first value is used.
  */
-const isAuthorized = (req: http.IncomingMessage, expectedToken: string | undefined): boolean => {
+export const parseBearer = (
+  header: string | string[] | undefined,
+): string | undefined => {
+  let raw = header;
+  if (Array.isArray(raw)) raw = raw[0];
+  if (typeof raw !== "string") return undefined;
+  const match = /^Bearer\s+(.+)$/i.exec(raw);
+  if (!match) return undefined;
+  return match[1];
+};
+
+/**
+ * Check whether the request's Authorization header matches the expected bearer token.
+ *
+ * Returns true when no token is configured (auth disabled). Otherwise parses the
+ * Authorization header per RFC 6750 and compares the provided token to the expected
+ * token in constant time. A length mismatch short-circuits before `timingSafeEqual`
+ * (which throws on unequal-length inputs).
+ */
+export const isAuthorized = (
+  req: http.IncomingMessage,
+  expectedToken: string | undefined,
+): boolean => {
   if (!expectedToken) return true;
-  const header = req.headers["authorization"];
-  if (typeof header !== "string") return false;
-  return header === `Bearer ${expectedToken}`;
+  const token = parseBearer(req.headers["authorization"]);
+  if (token === undefined) return false;
+  const provided = Buffer.from(token, "utf8");
+  const expected = Buffer.from(expectedToken, "utf8");
+  if (provided.length !== expected.length) return false;
+  return timingSafeEqual(provided, expected);
 };
 
 /**
