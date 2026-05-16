@@ -8,6 +8,7 @@ import { connectClient, disconnectClient } from "./discord/client.js";
 import { startHttpTransport } from "./mcp/transport.js";
 import { registerHelloTool } from "./mcp/tools/hello.js";
 import { registerHelperTools } from "./mcp/tools/helpers.js";
+import { registerMessageTools } from "./mcp/tools/messages.js";
 import { registerVoiceConnectionTools } from "./mcp/tools/voice-connection.js";
 import { registerVoicePlaybackTools } from "./mcp/tools/voice-playback.js";
 import { registerVoiceRecordingTools } from "./mcp/tools/voice-recording.js";
@@ -45,6 +46,7 @@ const bootstrap = async (): Promise<void> => {
   const server = new McpServer({ name, version });
   registerHelloTool(server);
   registerHelperTools(server);
+  registerMessageTools(server);
   registerVoiceConnectionTools(server);
   registerVoicePlaybackTools(server);
   registerVoiceRecordingTools(server);
