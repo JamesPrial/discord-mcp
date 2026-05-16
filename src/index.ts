@@ -6,9 +6,13 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { loadConfig } from "./config.js";
 import { connectClient, disconnectClient } from "./discord/client.js";
 import { startHttpTransport } from "./mcp/transport.js";
+import { registerChannelTools } from "./mcp/tools/channels.js";
+import { registerGuildTools } from "./mcp/tools/guild.js";
 import { registerHelloTool } from "./mcp/tools/hello.js";
 import { registerHelperTools } from "./mcp/tools/helpers.js";
 import { registerMessageTools } from "./mcp/tools/messages.js";
+import { registerReactionTools } from "./mcp/tools/reactions.js";
+import { registerUserTools } from "./mcp/tools/users.js";
 import { registerVoiceConnectionTools } from "./mcp/tools/voice-connection.js";
 import { registerVoicePlaybackTools } from "./mcp/tools/voice-playback.js";
 import { registerVoiceRecordingTools } from "./mcp/tools/voice-recording.js";
@@ -47,6 +51,10 @@ const bootstrap = async (): Promise<void> => {
   registerHelloTool(server);
   registerHelperTools(server);
   registerMessageTools(server);
+  registerReactionTools(server);
+  registerChannelTools(server);
+  registerUserTools(server);
+  registerGuildTools(server);
   registerVoiceConnectionTools(server);
   registerVoicePlaybackTools(server);
   registerVoiceRecordingTools(server);

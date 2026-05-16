@@ -11,6 +11,8 @@ export type ErrorCode =
   | "confirmation_required"
   | "invalid_input"
   | "user_not_found"
+  | "guild_not_found"
+  | "reaction_not_found"
   | "permission_denied"
   | "ffmpeg_failed"
   | "whisper_failed"
